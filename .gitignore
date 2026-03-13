@@ -1,0 +1,28 @@
+# Entorno virtual
+.venv/
+venv/
+ 
+# Variables de entorno — nunca subir al repo
+.env
+ 
+# Datos generados en runtime
+data/raw/
+data/trades/
+logs/
+ 
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+ 
+# IDEs
+.vscode/
+.idea/
+*.swp
+ 
+# OS
+.DS_Store
+Thumbs.db
+ 
