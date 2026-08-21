@@ -23,6 +23,7 @@ from abc import ABC, abstractmethod
 from datetime import datetime
 from dotenv import load_dotenv
 from pathlib import Path
+load_dotenv(dotenv_path=Path("C:/dev/secrets/mpia_keys.txt"))
 
 load_dotenv()
 
@@ -234,24 +235,156 @@ class AlternativeMeSource(BaseDataSource):
         return result
 
 
-# ─── Fuentes futuras — stubs listos para conectar ────────────────────────────
+# ─── Fuentes 3: Coingecko ────────────────────────────
 
 class CoinGeckoSource(BaseDataSource):
     """
-    ⏳ Registrate en coingecko.com/api → agrega COINGECKO_KEY en .env
-    Sumará: market cap global, dominancia BTC, volumen por exchange.
+    ⏳ Sumará: market cap global, dominancia BTC, volumen por exchange, ranking de asset.
     """
     name = "CoinGecko"
     requires_key = True
     key_env_var = "COINGECKO_KEY"
+    BASE = "https://api.coingecko.com/api/v3"
 
     def fetch(self, asset: str) -> dict:
         if not self.enabled:
             return {"source": "coingecko", "status": "disabled"}
-        # TODO: implementar con key
-        return {}
+        
+        key = os.getenv(self.key_env_var)
+        headers = {"x-cg-pro-api-key": key}
+        cg_id = ASSETS[asset]["coingecko_id"]
 
+        log.info(f"[Coingecko] Fetching {asset} ({cg_id})...")
 
+        # 1. Datos globales del mercado como dominancia de BTC, market cap total
+        global_data = self._get (f"{self.BASE}/global", headers=headers)
+
+        # 2. Datos del asset especifíco
+        asset_data = self._get(f"{self.BASE}/coins/{cg_id}",
+                               params={
+                                   "localization": "false",
+                                   "tickers": "false",
+                                   "market_data": "true",
+                                   "community_data": "false",
+                                   "developer_data": "false",
+                               },
+                               headers=headers
+                    
+        )
+        
+        if not global_data or not asset_data:
+            log.warning(f"[Coingecko] Sin datos para {asset}")
+            return {}
+        
+        gd = global_data.get("data",{})
+        md = asset_data.get("market_data",{})
+
+        result = {
+            "source":              "coingecko",
+            "asset":               asset,
+            "timestamp":           datetime.utcnow().isoformat(),
+            # Global
+            "btc_dominance":       round(gd.get("market_cap_percentage", {}).get("btc", 0), 2),
+            "eth_dominance":       round(gd.get("market_cap_percentage", {}).get("eth", 0), 2),
+            "total_market_cap_usd": gd.get("total_market_cap", {}).get("usd", 0),
+            "total_volume_usd":    gd.get("total_volume", {}).get("usd", 0),
+            "active_cryptos":      gd.get("active_cryptocurrencies", 0),
+            # Asset específico
+            "market_cap_usd":      md.get("market_cap", {}).get("usd", 0),
+            "market_cap_rank":     asset_data.get("market_cap_rank", 0),
+            "price_usd":           md.get("current_price", {}).get("usd", 0),
+            "ath_usd":             md.get("ath", {}).get("usd", 0),
+            "ath_change_pct":      md.get("ath_change_percentage", {}).get("usd", 0),
+            "circulating_supply":  md.get("circulating_supply", 0),
+            "total_supply":        md.get("total_supply", 0),
+        }
+
+        log.info(
+            f"[Coingecko {asset} - Market Cap: ${result['market_cap_usd']:,.0f}]"
+            f"BTC dominance: {result['btc_dominance']}%"
+        )
+        return result
+
+# ─── Fuente 4: FRED (FRED_KEY) ───────────────────────────────────────────────
+ 
+class FREDSource(BaseDataSource):
+    """
+    Federal Reserve Economic Data (FRED)
+    Datos: DXY (índice dólar), SP500, Fed Funds Rate.
+    Estos son los factores macro que más correlacionan con cripto.
+    Docs: https://fred.stlouisfed.org/docs/api/fred/
+ 
+    Series usadas:
+      DTWEXBGS → DXY (Trade Weighted U.S. Dollar Index)
+      SP500     → S&P 500 Index
+      FEDFUNDS  → Federal Funds Effective Rate
+    """
+    name        = "FRED"
+    requires_key = True
+    key_env_var  = "FRED_KEY"
+    BASE         = "https://api.stlouisfed.org/fred/series/observations"
+ 
+    # Series FRED relevantes para cripto
+    SERIES = {
+        "dxy":      "DTWEXBGS",  # Dollar Index — correlación inversa con BTC
+        "sp500":    "SP500",     # S&P 500 — correlación positiva con cripto
+        "fed_rate": "FEDFUNDS",  # Fed Funds Rate — presión macro
+    }
+ 
+    def fetch(self, asset: str = None) -> dict: #the fetch function ignores the parameters asset, analiyzes macroeconomic with FED
+        """
+        FRED es global — asset se ignora.
+        Retorna últimos valores de cada serie macro.
+        """
+        if not self.enabled:
+            return {"source": "fred", "status": "disabled"}
+ 
+        key    = os.getenv(self.key_env_var)
+        log.info("[FRED] Fetching macro indicators...")
+ 
+        result = {
+            "source":    "fred",
+            "timestamp": datetime.utcnow().isoformat(),
+        }
+ 
+        for name, series_id in self.SERIES.items():
+            data = self._get(self.BASE, params={
+                "series_id":       series_id,
+                "api_key":         key,
+                "file_type":       "json",
+                "sort_order":      "desc",
+                "limit":           5,          # últimas 5 observaciones
+                "observation_start": "2020-01-01",
+            })
+ 
+            if not data or "observations" not in data:
+                log.warning(f"[FRED] Sin datos para {series_id}")
+                result[name]          = None
+                result[f"{name}_date"] = None
+                continue
+ 
+            # Filtrar valores válidos (FRED usa "." para datos faltantes)
+            obs_valid = [
+                o for o in data["observations"]
+                if o.get("value", ".") != "."
+            ]
+ 
+            if obs_valid:
+                latest = obs_valid[0]
+                result[name]           = float(latest["value"])
+                result[f"{name}_date"] = latest["date"]
+            else:
+                result[name]           = None
+                result[f"{name}_date"] = None
+ 
+        log.info(
+            f"[FRED] DXY={result.get('dxy')} | "
+            f"SP500={result.get('sp500')} | "
+            f"FedRate={result.get('fed_rate')}%"
+        )
+        return result
+
+#------------------PENDIENTES-------------NO HAY PLATA----------------
 class GlassnodeSource(BaseDataSource):
     """
     ⏳ Registrate en glassnode.com → agrega GLASSNODE_KEY en .env
@@ -293,12 +426,14 @@ class IngestaPipeline:
     Fuentes sin key se omiten silenciosamente.
     Para sumar una nueva API: instanciala y agregala a self.sources.
     """
+    GLOBAL_SOURCES = {"alternative_me", "fred"}
 
     def __init__(self):
         self.sources = {
             "binance":        BinanceSource(),
             "alternative_me": AlternativeMeSource(),
             "coingecko":      CoinGeckoSource(),
+            "fred":           FREDSource(),
             "glassnode":      GlassnodeSource(),
             "lunarcrush":     LunarCrushSource(),
         }

@@ -98,6 +98,7 @@ class IncentivosReport:
     timestamp:        datetime
     p_base:           float
     trader_prediction: str          # UP o DOWN — contexto de la posición
+    prediction_source : str
     prediction_bias:  str           # Hacia dónde empujan los actores
     conflict_score:   float         # ICD acumulado de actores adversos
     alignment_score:  float         # ICD acumulado de actores aliados
@@ -183,11 +184,13 @@ class IncentivosEngine:
     def analyze(
         self,
         detection_report: Dict[str, Any],
-        trader_prediction: TraderPrediction = TraderPrediction.UP
+        trader_prediction: Optional[TraderPrediction] = None
     ) -> IncentivosReport:
         """
         Entrada: DetectionReport.to_dict() de Capa 2.
-        trader_prediction: posición que el trader está evaluando abrir.
+        trader_prediction:
+          - None (default) → el sistema deriva la dirección de p_base (auto)
+          - TraderPrediction.UP/DOWN → override manual del trader
         Salida: IncentivosReport — input directo para Capa 4.
         """
         try:
@@ -198,17 +201,25 @@ class IncentivosEngine:
             log.error(f"DetectionReport mal formado — falta campo: {e}")
             raise
 
+        # ── Dirección auto-generada por el sistema (no impuesta) ──────
+        auto_generated = trader_prediction is None
+        if auto_generated:
+            trader_prediction = (
+                TraderPrediction.UP if p_base >= 0.5
+                else TraderPrediction.DOWN
+            )
+
         # Procesar actores
         processed = self._process_actors(actors, trader_prediction)
 
-        net_pressure   = round(processed["icd_signed_total"], 4)
-        conflict_score = round(min(processed["conflict_score"], 1.0), 3)
-        alignment_score= round(min(processed["alignment_score"], 1.0), 3)
+        net_pressure    = round(processed["icd_signed_total"], 4)
+        conflict_score  = round(min(processed["conflict_score"], 1.0), 3)
+        alignment_score = round(min(processed["alignment_score"], 1.0), 3)
 
-        bias    = self._get_bias(net_pressure)
-        ajuste  = self._calc_ajuste(net_pressure, conflict_score)
-        rec     = self._calc_recomendacion(conflict_score, net_pressure)
-        dom     = self._get_dominant_actor(actors)
+        bias   = self._get_bias(net_pressure)
+        ajuste = self._calc_ajuste(net_pressure, conflict_score)
+        rec    = self._calc_recomendacion(conflict_score, net_pressure)
+        dom    = self._get_dominant_actor(actors)
 
         narrative = self._build_narrative(
             asset, processed["map"], conflict_score,
@@ -220,6 +231,7 @@ class IncentivosEngine:
             timestamp=datetime.now(timezone.utc),
             p_base=p_base,
             trader_prediction=trader_prediction.value,
+            prediction_source="AUTO" if auto_generated else "OVERRIDE",
             prediction_bias=bias,
             conflict_score=conflict_score,
             alignment_score=alignment_score,
@@ -420,10 +432,11 @@ if __name__ == "__main__":
     for asset in ["BTC", "ETH", "XRP", "SOL"]:
         summary   = pipeline.fetch_all(asset)
         detection = detector.analyze(summary)
-        # trader_prediction: cambiar a TraderPrediction.DOWN para ver el otro escenario
-        report_c3 = incentivos.analyze(
-            detection.to_dict(),
-            trader_prediction=TraderPrediction.UP
-        )
+        
+        # Modo auto (recomendado): el sistema deriva dirección de p_base
+        report_c3 = incentivos.analyze(detection.to_dict())
+        # Para probar override manual, descomentar:
+        # report_c3 = incentivos.analyze(detection.to_dict(), trader_prediction=TraderPrediction.DOWN)
+
         report_c3.print_report()
         time.sleep(0.5)

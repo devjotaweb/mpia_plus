@@ -1,10 +1,10 @@
 # Entorno virtual
 .venv/
 venv/
- 
+
 # Variables de entorno — nunca subir al repo
 .env
- 
+
 # Datos generados en runtime
 data/raw/
 data/trades/
@@ -25,4 +25,6 @@ __pycache__/
 # OS
 .DS_Store
 Thumbs.db
- 
+
+# Secrets — nunca subir al repo
+mpia_keys.txt

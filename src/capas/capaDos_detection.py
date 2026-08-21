@@ -179,7 +179,30 @@ def _build_icd(actor_type: str, confidence: float) -> ICDScore:
         icd=round(I * C * D, 4),
         fuente=ICD_SOURCES.get(actor_type, "pendiente")
     )
-
+# ─── Fórmula P_base — extraída como función pura ──────────────────────────────
+# Única fuente de verdad: usada tanto en vivo (DetectorEngine) como en backtest.
+# Si la modificás acá, el backtest automáticamente valida la versión actual.
+#12/08/2026
+def estimate_p_base(
+    price_change_24h_pct: float,
+    bid_ask_ratio: float = 1.0,
+    fear_greed: float = 50,
+) -> float:
+    """
+    Modelo heurístico de P_base. Ver docstring de _estimate_p_base()
+    en DetectorEngine para contexto de cada término.
+    """
+    p = 0.50
+    p += price_change_24h_pct * 0.004
+    if bid_ask_ratio > 1.3:
+        p += 0.04
+    elif bid_ask_ratio < 0.7:
+        p -= 0.04
+    if fear_greed < 25:
+        p += 0.05
+    elif fear_greed > 75:
+        p -= 0.05
+    return round(max(0.05, min(0.95, p)), 3)
 
 # ─── Detectores ───────────────────────────────────────────────────────────────
 
@@ -560,6 +583,7 @@ class DetectorEngine:
             total_icd *= 1.25
         return round(min(total_icd, 1.0), 3)
 
+    """
     def _estimate_p_base(self, s: dict) -> float:
         p = 0.50
         change = _safe(s.get("price_change_24h_pct"), 0)
@@ -571,7 +595,14 @@ class DetectorEngine:
         if fg < 25:   p += 0.05
         elif fg > 75: p -= 0.05
         return round(max(0.05, min(0.95, p)), 3)
-
+    """
+    def _estimate_p_base(self, s: dict) -> float:
+        return estimate_p_base(
+            price_change_24h_pct=_safe(s.get("price_change_24h_pct"), 0),
+            bid_ask_ratio=_safe(s.get("bid_ask_ratio"), 1.0),
+            fear_greed=_safe(s.get("fear_greed"), 50),
+        )
+    
     def _check_data_quality(self, s: dict) -> dict:
         return {
             "binance_precio":    s.get("last_price") is not None,

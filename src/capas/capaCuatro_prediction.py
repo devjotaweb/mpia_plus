@@ -36,9 +36,30 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Dict, Any, Optional
 from enum import Enum
+import json
+from pathlib import Path
 
 log = logging.getLogger("capa4_prediccion")
 
+# ─── Carga de b calibrado por activo (Prioridad 4) ────────────────────────────
+
+KELLY_B_FILE = Path(__file__).resolve().parent.parent.parent / "data" / "kelly_b.json"
+
+def _load_kelly_b_table() -> Dict[str, float]:
+    """Carga b por activo desde calibración offline. Fallback a 2.0 si falta."""
+    if not KELLY_B_FILE.exists():
+        log.warning("data/kelly_b.json no existe — usando b=2.0 fijo. "
+                     "Correr: python scripts/calibrate_kelly_b.py")
+        return {}
+    try:
+        with open(KELLY_B_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+        return {asset: v["b"] for asset, v in data.get("assets", {}).items()}
+    except Exception as e:
+        log.warning(f"Error leyendo kelly_b.json: {e} — usando b=2.0 fijo")
+        return {}
+
+KELLY_B_TABLE = _load_kelly_b_table()
 
 # ─── Configuración ───────────────────────────────────────────────
 
@@ -259,7 +280,8 @@ class PrediccionEngine:
         p_high = self._clamp(p_final + uncertainty)
 
         # 4. Kelly (Half-Kelly, b=2)
-        kelly = self._calc_kelly(p_final)
+        #kelly = self._calc_kelly(p_final)
+        kelly = self._calc_kelly(p_final, asset)
 
         # 5. Decisión — C3 tiene veto
         decision = self._calc_decision(p_final, conflict_score, rec_c3)
@@ -316,20 +338,35 @@ class PrediccionEngine:
 
         return score, penalty
 
-    def _calc_kelly(self, p: float) -> float:
+    #def _calc_kelly(self, p: float) -> float:
         """
         Half-Kelly con Risk/Reward b=2 explícito.
         f* = (p*b - q) / b  →  Half = f* × 0.5
         """
-        cfg = CONFIG["kelly"]
-        b   = cfg["b"]
-        q   = 1 - p
-        f   = (p * b - q) / b
+    #    cfg = CONFIG["kelly"]
+    #    b   = cfg["b"]
+    #    q   = 1 - p
+    #    f   = (p * b - q) / b
+
+    #    if f <= 0:
+    #        return 0.0
+
+    #    half = round(f * cfg["half_kelly"], 4)
+    #    return min(half, CONFIG["bounds"]["kelly_cap"])
+    def _calc_kelly(self, p: float, asset: str) -> float:
+        """
+        Half-Kelly con b calibrado por activo (Prioridad 4).
+        b = ratio real subida/bajada histórico (12 meses).
+        Fallback a CONFIG["kelly"]["b"]=2.0 si no hay calibración para el activo.
+        """
+        b = KELLY_B_TABLE.get(asset, CONFIG["kelly"]["b"])
+        q = 1 - p
+        f = (p * b - q) / b
 
         if f <= 0:
             return 0.0
 
-        half = round(f * cfg["half_kelly"], 4)
+        half = round(f * CONFIG["kelly"]["half_kelly"], 4)
         return min(half, CONFIG["bounds"]["kelly_cap"])
 
     def _calc_decision(
