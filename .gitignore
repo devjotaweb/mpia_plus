@@ -28,3 +28,6 @@ Thumbs.db
 
 # Secrets — nunca subir al repo
 mpia_keys.txt
+
+# Kelly calibrado — datos personales, no subir
+data/kelly_b.json
