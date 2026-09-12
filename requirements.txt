@@ -1,0 +1,12 @@
+# MPIA-PLUS — Dependencias externas
+# Instalación: pip install -r requirements.txt
+#
+# Solo dos dependencias externas — el resto es stdlib de Python 3.13.
+# Todo lo demás (json, logging, dataclasses, pathlib, uuid, enum) viene incluido en Python.
+
+requests==2.32.5          # HTTP client — llamadas a Binance y Alternative.me
+python-dotenv==1.2.1      # Lectura de variables de entorno desde .env
+
+# ─── Pendiente (agregar cuando integres las APIs) ─────────────────────────────
+# Sin dependencias adicionales para CoinGecko, Glassnode y LunarCrush —
+pip install -r requirements.txt
